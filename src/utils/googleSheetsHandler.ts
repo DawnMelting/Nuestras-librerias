@@ -52,7 +52,7 @@ export const updateUrlPersona = (personaName: string) => {
 };
 
 /**
- * Fetch books for a given persona / page name from Google Sheets backend API
+ * Fetch books directly from Google Sheets published export (CSV format)
  */
 export const fetchBooksFromGoogleSheet = async (
   spreadsheetId: string = DEFAULT_SPREADSHEET_ID,
@@ -62,11 +62,12 @@ export const fetchBooksFromGoogleSheet = async (
   const targetSheet = personaName.trim() || 'Gerard';
 
   try {
-    const apiUrl = `/api/google-sheet?spreadsheetId=${encodeURIComponent(cleanId)}&sheet=${encodeURIComponent(targetSheet)}&_t=${Date.now()}`;
-    const response = await fetch(apiUrl, {
+    // Direct Google Sheets CSV export URL using sheet name
+    const directCsvUrl = `https://docs.google.com/spreadsheets/d/${cleanId}/gviz/tq?tqx=out:csv&sheet=${encodeURIComponent(targetSheet)}&_t=${Date.now()}`;
+    
+    const response = await fetch(directCsvUrl, {
       cache: 'no-store',
       headers: {
-        'Cache-Control': 'no-cache, no-store, must-revalidate',
         'Pragma': 'no-cache',
       },
     });
@@ -74,7 +75,8 @@ export const fetchBooksFromGoogleSheet = async (
     if (response.ok) {
       const csvText = await response.text();
       
-      if (csvText && !csvText.includes('<!DOCTYPE html')) {
+      // Verify valid CSV response and not Google's login HTML page
+      if (csvText && !csvText.includes('<!DOCTYPE html') && !csvText.includes('google-site-verification')) {
         const encoder = new TextEncoder();
         const dataBuffer = encoder.encode(csvText);
         const workbook = XLSX.read(dataBuffer, { type: 'array' });
@@ -95,13 +97,12 @@ export const fetchBooksFromGoogleSheet = async (
       }
     }
 
-    if (response.status === 403) {
-      const errorJson = await response.json().catch(() => ({}));
+    if (response.status === 403 || response.status === 401) {
       return {
         books: getFallbackBooks(targetSheet),
         success: false,
         isPrivate: true,
-        message: errorJson.message || 'El Google Sheet no tiene permisos públicos de lectura ("Cualquier persona con el enlace puede ver").',
+        message: 'El Google Sheet no tiene permisos públicos de lectura ("Cualquier persona con el enlace puede ver").',
         sheetName: targetSheet,
         spreadsheetId: cleanId,
       };
@@ -111,7 +112,7 @@ export const fetchBooksFromGoogleSheet = async (
     console.warn(`Error fetching Google Sheet for persona "${targetSheet}":`, err);
   }
 
-  // Fallback to sample books for the requested persona if private or offline
+  // Fallback to sample books if offline or fetch fails
   return {
     books: getFallbackBooks(targetSheet),
     success: false,
@@ -138,13 +139,11 @@ export const fetchCommonBooksAllPersonas = async (
       realPersonas.map((p) => fetchBooksFromGoogleSheet(cleanId, p))
     );
 
-    // Map to group books by ISBN or normalized Title + Author
     const bookMap = new Map<string, { book: Book; duenos: Set<string>; locations: Record<string, string> }>();
 
     results.forEach((res, idx) => {
       const persona = realPersonas[idx];
       res.books.forEach((b) => {
-        // Normalize key: clean ISBN if available and >= 6 digits, or title + author
         const cleanIsbn = (b.isbn || '').replace(/[^0-9X]/gi, '');
         const key =
           cleanIsbn.length >= 6
@@ -163,7 +162,6 @@ export const fetchCommonBooksAllPersonas = async (
           const entry = bookMap.get(key)!;
           entry.duenos.add(persona);
           entry.locations[persona] = `${b.estanteria || 'Estantería'} ${b.ubicacion ? `(${b.ubicacion})` : ''}`.trim();
-          // Retain best cover image or URL if current missing
           if (!entry.book.imagen && b.imagen) entry.book.imagen = b.imagen;
           if (!entry.book.url && b.url) entry.book.url = b.url;
           if (!entry.book.autor && b.autor) entry.book.autor = b.autor;
@@ -181,10 +179,8 @@ export const fetchCommonBooksAllPersonas = async (
       });
     });
 
-    // Filter to books owned by 2 or more personas for "En común"
     const sharedBooks = allGroupedBooks.filter((b) => (b.duenos ? b.duenos.length > 1 : false));
 
-    // If there are shared books, return them sorted by number of owners descending
     const finalBooks = sharedBooks.length > 0 ? sharedBooks : allGroupedBooks;
     finalBooks.sort((a, b) => (b.duenos?.length || 0) - (a.duenos?.length || 0));
 
@@ -214,7 +210,6 @@ const getFallbackBooks = (personaName: string): Book[] => {
   if (SAMPLE_PERSONAS_BOOKS[key]) {
     return SAMPLE_PERSONAS_BOOKS[key];
   }
-  // Custom fallback generator for any new persona
   return REAL_GERARD_BOOKS.map((b, idx) => ({
     ...b,
     id: `fallback-${key}-${idx}`,
