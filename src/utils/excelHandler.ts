@@ -58,7 +58,7 @@ export const downloadSampleExcelTemplate = () => {
 
 export const parseExcelRows = (rawRows: ExcelImportRow[]): Book[] => {
   const parsedBooks: Book[] = rawRows.map((row, index) => {
-    // Normalizador ultra flexible de encabezados
+    // Normalizador de llaves de la fila (limpia espacios extras, tildes y pasa a minúsculas)
     const normalizedRow: Record<string, any> = {};
     Object.keys(row).forEach((key) => {
       const cleanKey = key
@@ -69,6 +69,7 @@ export const parseExcelRows = (rawRows: ExcelImportRow[]): Book[] => {
       normalizedRow[cleanKey] = row[key];
     });
 
+    // Búsqueda flexible de valores por múltiples nombres de columna posibles
     const getValue = (...possibleKeys: string[]): string => {
       for (const pk of possibleKeys) {
         const cleanPk = pk.trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
@@ -81,16 +82,17 @@ export const parseExcelRows = (rawRows: ExcelImportRow[]): Book[] => {
     };
 
     const rawIsbn = getValue('ISBN', 'isbn', 'codigo', 'barcode');
-    const rawTitulo = getValue('Título', 'Titulo', 'titulo', 'title', 'nombre', 'libro');
+    const rawTitulo = getValue('Título', 'Titulo', 'titulo', 'title', 'nombre', 'libro', 'titulo / detalle');
     const rawEditorial = getValue('Editorial', 'editorial', 'publisher', 'sello');
-    const rawCategoria = getValue('Categoría', 'Categoria', 'categoria', 'category', 'genero', 'generos');
-    const rawImagen = getValue('Imagen URL', 'Imagen', 'imagen', 'image', 'cover', 'foto', 'portada');
+    const rawCategoria = getValue('Categoría', 'Categoria', 'categoria', 'categorias', 'category', 'genero');
+    const rawImagen = getValue('Imagen', 'Imagen URL', 'imagen', 'image', 'cover', 'foto', 'portada');
     const rawUrl = getValue('URL', 'url', 'link', 'enlace', 'buscalibre');
     const rawEstanteria = getValue('Estantería', 'Estanteria', 'estanteria', 'shelf', 'estante', 'mueble');
     const rawUbicacion = getValue('Ubicación', 'Ubicacion', 'ubicacion', 'location', 'balda', 'posicion');
     const rawEstado = getValue('Estado', 'estado', 'status');
     const rawNotas = getValue('Notas', 'notas', 'comentario', 'observaciones');
 
+    // Derivar autor si el título viene en formato "Título - Autor"
     let title = rawTitulo || 'Sin Título';
     let author = '';
     if (title.includes(' - ')) {
