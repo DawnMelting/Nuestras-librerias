@@ -16,9 +16,6 @@ export interface FetchPersonaResult {
   spreadsheetId: string;
 }
 
-/**
- * Extract spreadsheet ID from Google Sheet URL or return standard ID
- */
 export const extractSpreadsheetId = (urlOrId: string): string => {
   if (!urlOrId) return DEFAULT_SPREADSHEET_ID;
   const match = urlOrId.match(/\/d\/([a-zA-Z0-9-_]+)/);
@@ -28,9 +25,6 @@ export const extractSpreadsheetId = (urlOrId: string): string => {
   return urlOrId.trim();
 };
 
-/**
- * Get current persona/page name from browser URL query params (?persona=Name or ?hoja=Name or ?sheet=Name)
- */
 export const getPersonaFromUrl = (): string => {
   if (typeof window === 'undefined') return 'Gerard';
   const params = new URLSearchParams(window.location.search);
@@ -41,9 +35,6 @@ export const getPersonaFromUrl = (): string => {
   return 'Gerard';
 };
 
-/**
- * Update browser URL query parameter with selected persona without full page reload
- */
 export const updateUrlPersona = (personaName: string) => {
   if (typeof window === 'undefined') return;
   const url = new URL(window.location.href);
@@ -51,9 +42,6 @@ export const updateUrlPersona = (personaName: string) => {
   window.history.pushState({}, '', url.toString());
 };
 
-/**
- * Fetch books directly from Google Sheets published export (CSV format)
- */
 export const fetchBooksFromGoogleSheet = async (
   spreadsheetId: string = DEFAULT_SPREADSHEET_ID,
   personaName: string = 'Gerard'
@@ -61,58 +49,50 @@ export const fetchBooksFromGoogleSheet = async (
   const cleanId = extractSpreadsheetId(spreadsheetId);
   const targetSheet = personaName.trim() || 'Gerard';
 
-  try {
-    // Direct Google Sheets CSV export URL using sheet name
-    const directCsvUrl = `https://docs.google.com/spreadsheets/d/${cleanId}/gviz/tq?tqx=out:csv&sheet=${encodeURIComponent(targetSheet)}&_t=${Date.now()}`;
-    
-    const response = await fetch(directCsvUrl, {
-      cache: 'no-store',
-      headers: {
-        'Pragma': 'no-cache',
-      },
-    });
+  // URLs de prueba directa al CSV de Google Sheets
+  const csvUrls = [
+    `https://docs.google.com/spreadsheets/d/${cleanId}/export?format=csv&sheet=${encodeURIComponent(targetSheet)}&_t=${Date.now()}`,
+    `https://docs.google.com/spreadsheets/d/${cleanId}/gviz/tq?tqx=out:csv&sheet=${encodeURIComponent(targetSheet)}&_t=${Date.now()}`,
+    ...(targetSheet.toLowerCase() === 'gerard' ? [`https://docs.google.com/spreadsheets/d/${cleanId}/export?format=csv&gid=${DEFAULT_GID}&_t=${Date.now()}`] : [])
+  ];
 
-    if (response.ok) {
-      const csvText = await response.text();
-      
-      // Verify valid CSV response and not Google's login HTML page
-      if (csvText && !csvText.includes('<!DOCTYPE html') && !csvText.includes('google-site-verification')) {
-        const encoder = new TextEncoder();
-        const dataBuffer = encoder.encode(csvText);
-        const workbook = XLSX.read(dataBuffer, { type: 'array' });
-        const sheetName = workbook.SheetNames[0];
-        const worksheet = workbook.Sheets[sheetName];
-        const rawRows = XLSX.utils.sheet_to_json<ExcelImportRow>(worksheet, { defval: '' });
+  for (const directCsvUrl of csvUrls) {
+    try {
+      const response = await fetch(directCsvUrl, {
+        cache: 'no-store',
+        headers: { 'Pragma': 'no-cache' },
+      });
 
-        const books = parseExcelRows(rawRows);
+      if (response.ok) {
+        const csvText = await response.text();
+        
+        // Verifica que sea CSV real y no la página HTML de login
+        if (csvText && !csvText.includes('<!DOCTYPE html') && !csvText.includes('google-site-verification') && csvText.includes(',')) {
+          const encoder = new TextEncoder();
+          const dataBuffer = encoder.encode(csvText);
+          const workbook = XLSX.read(dataBuffer, { type: 'array' });
+          const sheetName = workbook.SheetNames[0];
+          const worksheet = workbook.Sheets[sheetName];
+          const rawRows = XLSX.utils.sheet_to_json<ExcelImportRow>(worksheet, { defval: '' });
 
-        if (books && books.length > 0) {
-          return {
-            books,
-            success: true,
-            sheetName: targetSheet,
-            spreadsheetId: cleanId,
-          };
+          const books = parseExcelRows(rawRows);
+
+          if (books && books.length > 0) {
+            return {
+              books,
+              success: true,
+              sheetName: targetSheet,
+              spreadsheetId: cleanId,
+            };
+          }
         }
       }
+    } catch (err) {
+      console.warn(`Error al intentar cargar URL: ${directCsvUrl}`, err);
     }
-
-    if (response.status === 403 || response.status === 401) {
-      return {
-        books: getFallbackBooks(targetSheet),
-        success: false,
-        isPrivate: true,
-        message: 'El Google Sheet no tiene permisos públicos de lectura ("Cualquier persona con el enlace puede ver").',
-        sheetName: targetSheet,
-        spreadsheetId: cleanId,
-      };
-    }
-
-  } catch (err) {
-    console.warn(`Error fetching Google Sheet for persona "${targetSheet}":`, err);
   }
 
-  // Fallback to sample books if offline or fetch fails
+  // Fallback si la conexión directa no tuvo éxito
   return {
     books: getFallbackBooks(targetSheet),
     success: false,
@@ -122,9 +102,6 @@ export const fetchBooksFromGoogleSheet = async (
   };
 };
 
-/**
- * Fetch and aggregate books across all personas to find books held "En común"
- */
 export const fetchCommonBooksAllPersonas = async (
   spreadsheetId: string = DEFAULT_SPREADSHEET_ID,
   personasList: string[] = DEFAULT_PERSONAS
@@ -180,7 +157,6 @@ export const fetchCommonBooksAllPersonas = async (
     });
 
     const sharedBooks = allGroupedBooks.filter((b) => (b.duenos ? b.duenos.length > 1 : false));
-
     const finalBooks = sharedBooks.length > 0 ? sharedBooks : allGroupedBooks;
     finalBooks.sort((a, b) => (b.duenos?.length || 0) - (a.duenos?.length || 0));
 
@@ -202,9 +178,6 @@ export const fetchCommonBooksAllPersonas = async (
   }
 };
 
-/**
- * Fallback local books generator when offline or permissions required
- */
 const getFallbackBooks = (personaName: string): Book[] => {
   const key = personaName.toLowerCase().trim();
   if (SAMPLE_PERSONAS_BOOKS[key]) {
