@@ -63,12 +63,21 @@ export const fetchBooksFromGoogleSheet = async (
       });
 
       if (response.ok) {
-        const csvText = await response.text();
-        
+        // Decodificación forzada a UTF-8 para corregir caracteres corruptos (Mojibake)
+        const arrayBuffer = await response.arrayBuffer();
+        const decoder = new TextDecoder('utf-8');
+        let csvText = decoder.decode(arrayBuffer);
+
+        // Sanetizar Mojibake común en caso de codificación doble de Google
+        csvText = csvText
+          .replace(/Ã¡/g, 'á').replace(/Ã©/g, 'é').replace(/Ã­/g, 'í')
+          .replace(/Ã³/g, 'ó').replace(/Ãº/g, 'ú').replace(/Ã±/g, 'ñ')
+          .replace(/Ã/g, 'Á').replace(/Ã‰/g, 'É').replace(/ÃÍ/g, 'Í')
+          .replace(/Ã³/g, 'Ó').replace(/Ãš/g, 'Ú').replace(/Ã‘/g, 'Ñ')
+          .replace(/Â«/g, '«').replace(/Â»/g, '»').replace(/Âº/g, 'º');
+
         if (csvText && !csvText.includes('<!DOCTYPE html') && !csvText.includes('google-site-verification') && csvText.includes(',')) {
-          const encoder = new TextEncoder();
-          const dataBuffer = encoder.encode(csvText);
-          const workbook = XLSX.read(dataBuffer, { type: 'array' });
+          const workbook = XLSX.read(csvText, { type: 'string' });
           const sheetName = workbook.SheetNames[0];
           const worksheet = workbook.Sheets[sheetName];
           const rawRows = XLSX.utils.sheet_to_json<ExcelImportRow>(worksheet, { defval: '' });
@@ -98,7 +107,6 @@ export const fetchBooksFromGoogleSheet = async (
     spreadsheetId: cleanId,
   };
 };
-
 export const fetchCommonBooksAllPersonas = async (
   spreadsheetId: string = DEFAULT_SPREADSHEET_ID,
   personasList: string[] = DEFAULT_PERSONAS
