@@ -49,7 +49,6 @@ export const fetchBooksFromGoogleSheet = async (
   const cleanId = extractSpreadsheetId(spreadsheetId);
   const targetSheet = personaName.trim() || 'Gerard';
 
-  // URLs de prueba directa al CSV de Google Sheets
   const csvUrls = [
     `https://docs.google.com/spreadsheets/d/${cleanId}/export?format=csv&sheet=${encodeURIComponent(targetSheet)}&_t=${Date.now()}`,
     `https://docs.google.com/spreadsheets/d/${cleanId}/gviz/tq?tqx=out:csv&sheet=${encodeURIComponent(targetSheet)}&_t=${Date.now()}`,
@@ -66,7 +65,6 @@ export const fetchBooksFromGoogleSheet = async (
       if (response.ok) {
         const csvText = await response.text();
         
-        // Verifica que sea CSV real y no la página HTML de login
         if (csvText && !csvText.includes('<!DOCTYPE html') && !csvText.includes('google-site-verification') && csvText.includes(',')) {
           const encoder = new TextEncoder();
           const dataBuffer = encoder.encode(csvText);
@@ -92,7 +90,6 @@ export const fetchBooksFromGoogleSheet = async (
     }
   }
 
-  // Fallback si la conexión directa no tuvo éxito
   return {
     books: getFallbackBooks(targetSheet),
     success: false,
