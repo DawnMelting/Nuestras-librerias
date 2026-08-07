@@ -1,186 +1,217 @@
 import * as XLSX from 'xlsx';
 import { Book, ExcelImportRow } from '../types/book';
+import { parseExcelRows } from './excelHandler';
+import { SAMPLE_PERSONAS_BOOKS, REAL_GERARD_BOOKS } from './sampleData';
 
-// Expected column names matching the user's explicit format:
-// "ISBN", "Título", "Editorial", "Categoría", "Imagen URL", "URL", "Estantería", "Ubicación"
+export const DEFAULT_SPREADSHEET_ID = '12tJ-30jLzlGRlBqpBobMwmiZUdSAKj16';
+export const DEFAULT_GID = '735377481';
+export const DEFAULT_PERSONAS = ['Gerard', 'Cami', 'Estefi', 'Melanie', 'Thania', 'Valeska', 'En común'];
 
-export const exportBooksToExcel = (books: Book[], filename = 'libreria_digital.xlsx') => {
-  const exportData = books.map((b) => ({
-    ISBN: b.isbn || '',
-    'Título': b.titulo || '',
-    Editorial: b.editorial || '',
-    'Categoría': b.categoria || '',
-    Imagen: b.imagen || '',
-    URL: b.url || '',
-    'Estantería': b.estanteria || '',
-    'Ubicación': b.ubicacion || '',
-    Estado: b.estado || 'Disponible',
-    Notas: b.notas || '',
-  }));
+export interface FetchPersonaResult {
+  books: Book[];
+  success: boolean;
+  isPrivate?: boolean;
+  message?: string;
+  sheetName: string;
+  spreadsheetId: string;
+}
 
-  const worksheet = XLSX.utils.json_to_sheet(exportData);
-
-  // Set column widths for nice viewing in Excel
-  worksheet['!cols'] = [
-    { wch: 16 }, // ISBN
-    { wch: 45 }, // Título
-    { wch: 25 }, // Editorial
-    { wch: 35 }, // Categoría
-    { wch: 40 }, // Imagen
-    { wch: 40 }, // URL
-    { wch: 18 }, // Estantería
-    { wch: 18 }, // Ubicación
-    { wch: 15 }, // Estado
-    { wch: 30 }, // Notas
-  ];
-
-  const workbook = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(workbook, worksheet, 'Librería');
-
-  XLSX.writeFile(workbook, filename);
+/**
+ * Extract spreadsheet ID from Google Sheet URL or return standard ID
+ */
+export const extractSpreadsheetId = (urlOrId: string): string => {
+  if (!urlOrId) return DEFAULT_SPREADSHEET_ID;
+  const match = urlOrId.match(/\/d\/([a-zA-Z0-9-_]+)/);
+  if (match && match[1]) {
+    return match[1];
+  }
+  return urlOrId.trim();
 };
 
-export const downloadSampleExcelTemplate = () => {
-  const sampleRows = [
-    {
-      ISBN: '9781639731763',
-      'Título': 'Throne of Glass box set (en Inglés) - Maas, Sarah J.',
-      Editorial: 'Bloomsbury Publishing',
-      'Categoría': 'Fantasía Épica/Fantasía Heroica, Fantasía Romántica',
-      Imagen: 'https://images.cdn3.buscalibre.com/fit-in/660x660/3e/fe/3efe68aa23dca29a742b7c86d6b950f6.jpg',
-      URL: 'https://www.buscalibre.cl/libro-throne-of-glass-box-set/9781639731763/p/54430159',
-      'Estantería': 'pieza',
-      'Ubicación': 'Balda 1.',
-      Estado: 'Disponible',
-      Notas: 'Ejemplo de importación de librería',
-    },
-    {
-      ISBN: '9788420412146',
-      'Título': 'Cien años de soledad - Gabriel García Márquez',
-      Editorial: 'Alfaguara',
-      'Categoría': 'Realismo Mágico',
-      Imagen: '',
-      URL: 'https://www.buscalibre.cl/libro-cien-anos-de-soledad/9788420412146/p/4710123',
-      'Estantería': 'Salón',
-      'Ubicación': 'Balda 2',
-      Estado: 'Leído',
-      Notas: '',
-    },
-  ];
-
-  const worksheet = XLSX.utils.json_to_sheet(sampleRows);
-  worksheet['!cols'] = [
-    { wch: 16 },
-    { wch: 45 },
-    { wch: 25 },
-    { wch: 35 },
-    { wch: 40 },
-    { wch: 40 },
-    { wch: 18 },
-    { wch: 18 },
-    { wch: 15 },
-    { wch: 30 },
-  ];
-
-  const workbook = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(workbook, worksheet, 'Plantilla Libreria');
-  XLSX.writeFile(workbook, 'plantilla_libreria_formato.xlsx');
+/**
+ * Get current persona/page name from browser URL query params (?persona=Name or ?hoja=Name or ?sheet=Name)
+ */
+export const getPersonaFromUrl = (): string => {
+  if (typeof window === 'undefined') return 'Gerard';
+  const params = new URLSearchParams(window.location.search);
+  const persona = params.get('persona') || params.get('hoja') || params.get('sheet');
+  if (persona && persona.trim()) {
+    return persona.trim();
+  }
+  return 'Gerard';
 };
 
-export const parseExcelRows = (rawRows: ExcelImportRow[]): Book[] => {
-  const parsedBooks: Book[] = rawRows.map((row, index) => {
-    // Normalize column names regardless of accents or exact casing
-    const findValue = (...keys: string[]): string => {
-      for (const k of keys) {
-        if (row[k] !== undefined && row[k] !== null && String(row[k]).trim() !== '') {
-          return String(row[k]).trim();
+/**
+ * Update browser URL query parameter with selected persona without full page reload
+ */
+export const updateUrlPersona = (personaName: string) => {
+  if (typeof window === 'undefined') return;
+  const url = new URL(window.location.href);
+  url.searchParams.set('persona', personaName);
+  window.history.pushState({}, '', url.toString());
+};
+
+/**
+ * Fetch books directly from Google Sheets published export (CSV format)
+ */
+export const fetchBooksFromGoogleSheet = async (
+  spreadsheetId: string = DEFAULT_SPREADSHEET_ID,
+  personaName: string = 'Gerard'
+): Promise<FetchPersonaResult> => {
+  const cleanId = extractSpreadsheetId(spreadsheetId);
+  const targetSheet = personaName.trim() || 'Gerard';
+
+  try {
+    // Consulta directamente la hoja publicada en formato CSV sin pasar por un API backend inexistente
+    const directCsvUrl = `https://docs.google.com/spreadsheets/d/${cleanId}/gviz/tq?tqx=out:csv&sheet=${encodeURIComponent(targetSheet)}&_t=${Date.now()}`;
+    
+    const response = await fetch(directCsvUrl, {
+      cache: 'no-store',
+      headers: {
+        'Pragma': 'no-cache',
+      },
+    });
+
+    if (response.ok) {
+      const csvText = await response.text();
+      
+      if (csvText && !csvText.includes('<!DOCTYPE html') && !csvText.includes('google-site-verification')) {
+        const encoder = new TextEncoder();
+        const dataBuffer = encoder.encode(csvText);
+        const workbook = XLSX.read(dataBuffer, { type: 'array' });
+        const sheetName = workbook.SheetNames[0];
+        const worksheet = workbook.Sheets[sheetName];
+        const rawRows = XLSX.utils.sheet_to_json<ExcelImportRow>(worksheet, { defval: '' });
+
+        const books = parseExcelRows(rawRows);
+
+        if (books && books.length > 0) {
+          return {
+            books,
+            success: true,
+            sheetName: targetSheet,
+            spreadsheetId: cleanId,
+          };
         }
-      }
-      // Case-insensitive search fallback
-      const lowerRow = Object.keys(row).reduce((acc: Record<string, any>, currKey) => {
-        acc[currKey.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')] = row[currKey];
-        return acc;
-      }, {});
-
-      for (const k of keys) {
-        const normKey = k.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
-        if (lowerRow[normKey] !== undefined && lowerRow[normKey] !== null) {
-          return String(lowerRow[normKey]).trim();
-        }
-      }
-      return '';
-    };
-
-    const rawIsbn = findValue('ISBN', 'isbn', 'codigo', 'barcode');
-    const rawTitulo = findValue('Título', 'Titulo', 'titulo', 'title', 'nombre');
-    const rawEditorial = findValue('Editorial', 'editorial', 'publisher');
-    const rawCategoria = findValue('Categoría', 'Categoria', 'categoria', 'category', 'genero');
-    const rawImagen = findValue('Imagen URL', 'Imagen', 'imagen', 'image', 'cover', 'foto');
-    const rawUrl = findValue('URL', 'url', 'link', 'enlace', 'buscalibre');
-    const rawEstanteria = findValue('Estantería', 'Estanteria', 'estanteria', 'shelf', 'estante', 'mueble');
-    const rawUbicacion = findValue('Ubicación', 'Ubicacion', 'ubicacion', 'location', 'balda', 'posicion');
-    const rawEstado = findValue('Estado', 'estado', 'status');
-    const rawNotas = findValue('Notas', 'notas', 'comentario', 'observaciones');
-
-    // Derive author if title contains " - Author"
-    let title = rawTitulo || 'Sin Título';
-    let author = '';
-    if (title.includes(' - ')) {
-      const parts = title.split(' - ');
-      if (parts.length >= 2) {
-        author = parts[parts.length - 1].trim();
       }
     }
 
-    return {
-      id: `imp-${Date.now()}-${index}-${Math.random().toString(36).substr(2, 5)}`,
-      isbn: rawIsbn || `S/N-${index + 1}`,
-      titulo: title,
-      autor: author,
-      editorial: rawEditorial || 'Sin Editorial',
-      categoria: rawCategoria || 'Sin Categoría',
-      imagen: rawImagen,
-      url: rawUrl,
-      estanteria: rawEstanteria || 'General',
-      ubicacion: rawUbicacion || 'Sin Asignar',
-      estado: (['Disponible', 'Leído', 'Prestado', 'Deseado'].includes(rawEstado) 
-        ? rawEstado 
-        : 'Disponible') as Book['estado'],
-      fechaAgregado: new Date().toISOString().split('T')[0],
-      notas: rawNotas,
-    };
-  });
+    if (response.status === 403 || response.status === 401) {
+      return {
+        books: getFallbackBooks(targetSheet),
+        success: false,
+        isPrivate: true,
+        message: 'El Google Sheet no tiene permisos públicos de lectura ("Cualquier persona con el enlace puede ver").',
+        sheetName: targetSheet,
+        spreadsheetId: cleanId,
+      };
+    }
 
-  // Filter out empty rows
-  return parsedBooks.filter(
-    (b) => b.titulo !== 'Sin Título' || b.isbn !== `S/N-1`
+  } catch (err) {
+    console.warn(`Error fetching Google Sheet for persona "${targetSheet}":`, err);
+  }
+
+  return {
+    books: getFallbackBooks(targetSheet),
+    success: false,
+    message: `No se pudo conectar directamente con la hoja "${targetSheet}". Mostrando catálogo local.`,
+    sheetName: targetSheet,
+    spreadsheetId: cleanId,
+  };
+};
+
+/**
+ * Fetch and aggregate books across all personas to find books held "En común"
+ */
+export const fetchCommonBooksAllPersonas = async (
+  spreadsheetId: string = DEFAULT_SPREADSHEET_ID,
+  personasList: string[] = DEFAULT_PERSONAS
+): Promise<FetchPersonaResult> => {
+  const cleanId = extractSpreadsheetId(spreadsheetId);
+  const realPersonas = personasList.filter(
+    (p) => p.toLowerCase().trim() !== 'en común' && p.toLowerCase().trim() !== 'en comun'
   );
-};
 
-export const fetchRepoExcelFile = async (): Promise<Book[]> => {
-  // Ya no depende de libreria.xlsx estático en public/
-  throw new Error('Carga estática deshabilitada: Se requiere sincronización remota desde Google Drive/Sheets');
-};
+  try {
+    const results = await Promise.all(
+      realPersonas.map((p) => fetchBooksFromGoogleSheet(cleanId, p))
+    );
 
-export const parseExcelFile = (file: File): Promise<Book[]> => {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
+    const bookMap = new Map<string, { book: Book; duenos: Set<string>; locations: Record<string, string> }>();
 
-    reader.onload = (e) => {
-      try {
-        const data = new Uint8Array(e.target?.result as ArrayBuffer);
-        const workbook = XLSX.read(data, { type: 'array' });
-        const firstSheetName = workbook.SheetNames[0];
-        const worksheet = workbook.Sheets[firstSheetName];
+    results.forEach((res, idx) => {
+      const persona = realPersonas[idx];
+      res.books.forEach((b) => {
+        const cleanIsbn = (b.isbn || '').replace(/[^0-9X]/gi, '');
+        const key =
+          cleanIsbn.length >= 6
+            ? `isbn:${cleanIsbn}`
+            : `title:${(b.titulo || '').toLowerCase().trim()}|author:${(b.autor || '').toLowerCase().trim()}`;
 
-        const rawRows = XLSX.utils.sheet_to_json<ExcelImportRow>(worksheet, { defval: '' });
-        resolve(parseExcelRows(rawRows));
-      } catch (err) {
-        reject(err);
-      }
+        if (!bookMap.has(key)) {
+          bookMap.set(key, {
+            book: { ...b },
+            duenos: new Set<string>([persona]),
+            locations: {
+              [persona]: `${b.estanteria || 'Estantería'} ${b.ubicacion ? `(${b.ubicacion})` : ''}`.trim(),
+            },
+          });
+        } else {
+          const entry = bookMap.get(key)!;
+          entry.duenos.add(persona);
+          entry.locations[persona] = `${b.estanteria || 'Estantería'} ${b.ubicacion ? `(${b.ubicacion})` : ''}`.trim();
+          if (!entry.book.imagen && b.imagen) entry.book.imagen = b.imagen;
+          if (!entry.book.url && b.url) entry.book.url = b.url;
+          if (!entry.book.autor && b.autor) entry.book.autor = b.autor;
+        }
+      });
+    });
+
+    const allGroupedBooks: Book[] = [];
+    bookMap.forEach((entry, key) => {
+      const duenosArr = Array.from(entry.duenos);
+      allGroupedBooks.push({
+        ...entry.book,
+        id: `comun-${key}`,
+        duenos: duenosArr,
+      });
+    });
+
+    const sharedBooks = allGroupedBooks.filter((b) => (b.duenos ? b.duenos.length > 1 : false));
+
+    const finalBooks = sharedBooks.length > 0 ? sharedBooks : allGroupedBooks;
+    finalBooks.sort((a, b) => (b.duenos?.length || 0) - (a.duenos?.length || 0));
+
+    return {
+      books: finalBooks,
+      success: true,
+      sheetName: 'En común',
+      spreadsheetId: cleanId,
     };
+  } catch (err) {
+    console.error('Error fetching common books across personas:', err);
+    return {
+      books: [],
+      success: false,
+      message: 'Error al consolidar libros en común.',
+      sheetName: 'En común',
+      spreadsheetId: cleanId,
+    };
+  }
+};
 
-    reader.onerror = (error) => reject(error);
-    reader.readAsArrayBuffer(file);
-  });
+/**
+ * Fallback local books generator when offline or permissions required
+ */
+const getFallbackBooks = (personaName: string): Book[] => {
+  const key = personaName.toLowerCase().trim();
+  if (SAMPLE_PERSONAS_BOOKS[key]) {
+    return SAMPLE_PERSONAS_BOOKS[key];
+  }
+  return REAL_GERARD_BOOKS.map((b, idx) => ({
+    ...b,
+    id: `fallback-${key}-${idx}`,
+    notas: `Librería de ${personaName} - Libros cargados en esta página.`,
+    estanteria: `Estantería de ${personaName}`,
+  }));
 };
