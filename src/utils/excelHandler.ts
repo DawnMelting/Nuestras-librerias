@@ -158,23 +158,8 @@ export const parseExcelRows = (rawRows: ExcelImportRow[]): Book[] => {
 };
 
 export const fetchRepoExcelFile = async (): Promise<Book[]> => {
-  const metaEnv = (import.meta as unknown as { env?: { BASE_URL?: string } }).env;
-  const baseUrl = metaEnv?.BASE_URL || '/';
-  const cleanBase = baseUrl.endsWith('/') ? baseUrl : baseUrl + '/';
-  const fileUrl = `${cleanBase}libreria.xlsx?v=${Date.now()}`;
-
-  const response = await fetch(fileUrl);
-  if (!response.ok) {
-    throw new Error(`HTTP ${response.status}: No se pudo descargar libreria.xlsx`);
-  }
-
-  const arrayBuffer = await response.arrayBuffer();
-  const workbook = XLSX.read(new Uint8Array(arrayBuffer), { type: 'array' });
-  const firstSheetName = workbook.SheetNames[0];
-  const worksheet = workbook.Sheets[firstSheetName];
-
-  const rawRows = XLSX.utils.sheet_to_json<ExcelImportRow>(worksheet, { defval: '' });
-  return parseExcelRows(rawRows);
+  // Ya no depende de libreria.xlsx estático en public/
+  throw new Error('Carga estática deshabilitada: Se requiere sincronización remota desde Google Drive/Sheets');
 };
 
 export const parseExcelFile = (file: File): Promise<Book[]> => {
