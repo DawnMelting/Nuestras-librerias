@@ -48,18 +48,11 @@ export const fetchBooksFromGoogleSheet = async (
   const cleanId = extractSpreadsheetId(spreadsheetId);
   const targetSheet = personaName.trim() || 'Gerard';
 
-  // Variantes de nombre de hoja para mitigar espacios invisibles en Google Sheets
-  const sheetVariants = [
-    targetSheet,
-    `${targetSheet} `,
-    ` ${targetSheet}`,
+  // URLs con fallback para evitar bloqueos de CORS según la red o navegador
+  const csvUrls = [
+    `https://docs.google.com/spreadsheets/d/${cleanId}/gviz/tq?tqx=out:csv&sheet=${encodeURIComponent(targetSheet)}&headers=1&_t=${Date.now()}`,
+    `https://docs.google.com/spreadsheets/d/${cleanId}/export?format=csv&sheet=${encodeURIComponent(targetSheet)}&_t=${Date.now()}`
   ];
-
-  const csvUrls: string[] = [];
-  sheetVariants.forEach((sv) => {
-    csvUrls.push(`https://docs.google.com/spreadsheets/d/${cleanId}/export?format=csv&sheet=${encodeURIComponent(sv)}&_t=${Date.now()}`);
-    csvUrls.push(`https://docs.google.com/spreadsheets/d/${cleanId}/gviz/tq?tqx=out:csv&sheet=${encodeURIComponent(sv)}&_t=${Date.now()}`);
-  });
 
   for (const directCsvUrl of csvUrls) {
     try {
@@ -73,7 +66,7 @@ export const fetchBooksFromGoogleSheet = async (
         const decoder = new TextDecoder('utf-8');
         let csvText = decoder.decode(arrayBuffer);
 
-        // Sanetizar Mojibake
+        // Limpieza de caracteres corruptos (Mojibake UTF-8)
         csvText = csvText
           .replace(/Ã¡/g, 'á').replace(/Ã©/g, 'é').replace(/Ã­/g, 'í')
           .replace(/Ã³/g, 'ó').replace(/Ãº/g, 'ú').replace(/Ã±/g, 'ñ')
@@ -81,7 +74,7 @@ export const fetchBooksFromGoogleSheet = async (
           .replace(/Ã³/g, 'Ó').replace(/Ãš/g, 'Ú').replace(/Ã‘/g, 'Ñ')
           .replace(/Â«/g, '«').replace(/Â»/g, '»').replace(/Âº/g, 'º');
 
-        if (csvText && !csvText.includes('<!DOCTYPE html') && !csvText.includes('google-site-verification') && csvText.includes(',')) {
+        if (csvText && !csvText.includes('<!DOCTYPE html') && csvText.includes(',')) {
           const workbook = XLSX.read(csvText, { type: 'string' });
           const sheetName = workbook.SheetNames[0];
           const worksheet = workbook.Sheets[sheetName];
@@ -89,26 +82,23 @@ export const fetchBooksFromGoogleSheet = async (
 
           const books = parseExcelRows(rawRows);
 
-          if (books && books.length > 0) {
-            return {
-              books,
-              success: true,
-              sheetName: targetSheet,
-              spreadsheetId: cleanId,
-            };
-          }
+          return {
+            books,
+            success: true,
+            sheetName: targetSheet,
+            spreadsheetId: cleanId,
+          };
         }
       }
     } catch (err) {
-      console.warn(`Error al intentar cargar URL para "${targetSheet}":`, err);
+      console.warn(`Error al intentar cargar libros de "${targetSheet}":`, err);
     }
   }
 
-  // Retornar fallback aislado por persona o lista vacía
   return {
-    books: getFallbackBooks(targetSheet),
+    books: targetSheet.toLowerCase() === 'gerard' ? REAL_GERARD_BOOKS : [],
     success: false,
-    message: `No se pudieron cargar datos remotos para la pestaña "${targetSheet}".`,
+    message: `No se pudieron cargar datos para "${targetSheet}".`,
     sheetName: targetSheet,
     spreadsheetId: cleanId,
   };
@@ -198,6 +188,5 @@ const getFallbackBooks = (personaName: string): Book[] => {
   if (key === 'gerard') {
     return REAL_GERARD_BOOKS;
   }
-  // Para cualquier otra persona sin pestaña o sin datos, no duplica Gerard
   return [];
 };
