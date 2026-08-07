@@ -48,11 +48,18 @@ export const fetchBooksFromGoogleSheet = async (
   const cleanId = extractSpreadsheetId(spreadsheetId);
   const targetSheet = personaName.trim() || 'Gerard';
 
-  // URLs de consulta directa por nombre de pestaña
-  const csvUrls = [
-    `https://docs.google.com/spreadsheets/d/${cleanId}/export?format=csv&sheet=${encodeURIComponent(targetSheet)}&_t=${Date.now()}`,
-    `https://docs.google.com/spreadsheets/d/${cleanId}/gviz/tq?tqx=out:csv&sheet=${encodeURIComponent(targetSheet)}&_t=${Date.now()}`
+  // Variantes de nombre de hoja para mitigar espacios invisibles en Google Sheets
+  const sheetVariants = [
+    targetSheet,
+    `${targetSheet} `,
+    ` ${targetSheet}`,
   ];
+
+  const csvUrls: string[] = [];
+  sheetVariants.forEach((sv) => {
+    csvUrls.push(`https://docs.google.com/spreadsheets/d/${cleanId}/export?format=csv&sheet=${encodeURIComponent(sv)}&_t=${Date.now()}`);
+    csvUrls.push(`https://docs.google.com/spreadsheets/d/${cleanId}/gviz/tq?tqx=out:csv&sheet=${encodeURIComponent(sv)}&_t=${Date.now()}`);
+  });
 
   for (const directCsvUrl of csvUrls) {
     try {
@@ -66,7 +73,7 @@ export const fetchBooksFromGoogleSheet = async (
         const decoder = new TextDecoder('utf-8');
         let csvText = decoder.decode(arrayBuffer);
 
-        // Sanetizar Mojibake de tildes y caracteres especiales
+        // Sanetizar Mojibake
         csvText = csvText
           .replace(/Ã¡/g, 'á').replace(/Ã©/g, 'é').replace(/Ã­/g, 'í')
           .replace(/Ã³/g, 'ó').replace(/Ãº/g, 'ú').replace(/Ã±/g, 'ñ')
@@ -82,13 +89,14 @@ export const fetchBooksFromGoogleSheet = async (
 
           const books = parseExcelRows(rawRows);
 
-          // Retornar los libros leídos de la pestaña específica
-          return {
-            books,
-            success: true,
-            sheetName: targetSheet,
-            spreadsheetId: cleanId,
-          };
+          if (books && books.length > 0) {
+            return {
+              books,
+              success: true,
+              sheetName: targetSheet,
+              spreadsheetId: cleanId,
+            };
+          }
         }
       }
     } catch (err) {
@@ -96,7 +104,7 @@ export const fetchBooksFromGoogleSheet = async (
     }
   }
 
-  // Fallback a catálogo específico si existe o lista vacía para esa persona
+  // Retornar fallback aislado por persona o lista vacía
   return {
     books: getFallbackBooks(targetSheet),
     success: false,
@@ -190,5 +198,6 @@ const getFallbackBooks = (personaName: string): Book[] => {
   if (key === 'gerard') {
     return REAL_GERARD_BOOKS;
   }
+  // Para cualquier otra persona sin pestaña o sin datos, no duplica Gerard
   return [];
 };
