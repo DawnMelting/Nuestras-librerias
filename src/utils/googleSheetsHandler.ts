@@ -4,7 +4,6 @@ import { parseExcelRows } from './excelHandler';
 import { SAMPLE_PERSONAS_BOOKS, REAL_GERARD_BOOKS } from './sampleData';
 
 export const DEFAULT_SPREADSHEET_ID = '12tJ-30jLzlGRlBqpBobMwmiZUdSAKj16';
-export const DEFAULT_GID = '735377481';
 export const DEFAULT_PERSONAS = ['Gerard', 'Cami', 'Estefi', 'Melanie', 'Thania', 'Valeska', 'En común'];
 
 export interface FetchPersonaResult {
@@ -49,10 +48,10 @@ export const fetchBooksFromGoogleSheet = async (
   const cleanId = extractSpreadsheetId(spreadsheetId);
   const targetSheet = personaName.trim() || 'Gerard';
 
+  // URLs de consulta directa por nombre de pestaña
   const csvUrls = [
     `https://docs.google.com/spreadsheets/d/${cleanId}/export?format=csv&sheet=${encodeURIComponent(targetSheet)}&_t=${Date.now()}`,
-    `https://docs.google.com/spreadsheets/d/${cleanId}/gviz/tq?tqx=out:csv&sheet=${encodeURIComponent(targetSheet)}&_t=${Date.now()}`,
-    ...(targetSheet.toLowerCase() === 'gerard' ? [`https://docs.google.com/spreadsheets/d/${cleanId}/export?format=csv&gid=${DEFAULT_GID}&_t=${Date.now()}`] : [])
+    `https://docs.google.com/spreadsheets/d/${cleanId}/gviz/tq?tqx=out:csv&sheet=${encodeURIComponent(targetSheet)}&_t=${Date.now()}`
   ];
 
   for (const directCsvUrl of csvUrls) {
@@ -63,12 +62,11 @@ export const fetchBooksFromGoogleSheet = async (
       });
 
       if (response.ok) {
-        // Decodificación forzada a UTF-8 para corregir caracteres corruptos (Mojibake)
         const arrayBuffer = await response.arrayBuffer();
         const decoder = new TextDecoder('utf-8');
         let csvText = decoder.decode(arrayBuffer);
 
-        // Sanetizar Mojibake común en caso de codificación doble de Google
+        // Sanetizar Mojibake de tildes y caracteres especiales
         csvText = csvText
           .replace(/Ã¡/g, 'á').replace(/Ã©/g, 'é').replace(/Ã­/g, 'í')
           .replace(/Ã³/g, 'ó').replace(/Ãº/g, 'ú').replace(/Ã±/g, 'ñ')
@@ -84,29 +82,30 @@ export const fetchBooksFromGoogleSheet = async (
 
           const books = parseExcelRows(rawRows);
 
-          if (books && books.length > 0) {
-            return {
-              books,
-              success: true,
-              sheetName: targetSheet,
-              spreadsheetId: cleanId,
-            };
-          }
+          // Retornar los libros leídos de la pestaña específica
+          return {
+            books,
+            success: true,
+            sheetName: targetSheet,
+            spreadsheetId: cleanId,
+          };
         }
       }
     } catch (err) {
-      console.warn(`Error al intentar cargar URL: ${directCsvUrl}`, err);
+      console.warn(`Error al intentar cargar URL para "${targetSheet}":`, err);
     }
   }
 
+  // Fallback a catálogo específico si existe o lista vacía para esa persona
   return {
     books: getFallbackBooks(targetSheet),
     success: false,
-    message: `No se pudo conectar directamente con la hoja "${targetSheet}". Mostrando catálogo local.`,
+    message: `No se pudieron cargar datos remotos para la pestaña "${targetSheet}".`,
     sheetName: targetSheet,
     spreadsheetId: cleanId,
   };
 };
+
 export const fetchCommonBooksAllPersonas = async (
   spreadsheetId: string = DEFAULT_SPREADSHEET_ID,
   personasList: string[] = DEFAULT_PERSONAS
@@ -188,10 +187,8 @@ const getFallbackBooks = (personaName: string): Book[] => {
   if (SAMPLE_PERSONAS_BOOKS[key]) {
     return SAMPLE_PERSONAS_BOOKS[key];
   }
-  return REAL_GERARD_BOOKS.map((b, idx) => ({
-    ...b,
-    id: `fallback-${key}-${idx}`,
-    notas: `Librería de ${personaName} - Libros cargados en esta página.`,
-    estanteria: `Estantería de ${personaName}`,
-  }));
+  if (key === 'gerard') {
+    return REAL_GERARD_BOOKS;
+  }
+  return [];
 };
